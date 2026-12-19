@@ -6,27 +6,28 @@ import (
 	"fmt"
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/goburrow/modbus"
-	sma "github.com/manios/sma-webbox-go"
 	"log"
 	"math"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
 
-const INVERTER2IPADDRESS = "192.168.10.41:502"
+// Inverter 1 (on the SMA WebBox at 192.168.10.22, strings 1-A and 1-B) and
+// inverter 2 (192.168.10.41, strings 2-A to 2-C) are out of service and no
+// longer read. Their places in InverterStrings (9-10 and 0-2) are kept so the
+// JSON and the solar_production columns stay where SystemController expects
+// them; they stay 0 in the JSON and are logged as NULL.
 const INVERTER3IPADDRESS = "192.168.10.42:502"
 const INVERTER4IPADDRESS = "192.168.10.52:502"
 
 // From the document MODBUS-HTML_SB30-50-1AV-40_V10/modbuslist_en.html downloaded in a ZIP from the SMA Website
 // This should be in /Users/ianaber/Documents/House/Solar/SMA Inverter/Documentation/Sunny Boy/Modbus Register.html
 
-const CurrentA = 30769
-const VoltageA = 30771
+const CurrentA = 30771
+const VoltageA = 30769
 const PowerA = 30773
-const CurrentB = 30957
-const VoltageB = 30959
+const CurrentB = 30959
+const VoltageB = 30957
 const PowerB = 30961
 const VoltageC = 30963
 const CurrentC = 30965
@@ -80,59 +81,6 @@ func byteToFloat64(b []byte) float64 {
 	return val
 }
 
-type SMAValue struct {
-	name  string
-	value string
-	unit  string
-}
-
-type SMAChannelMap map[string]SMAValue
-
-func getChannelsAsMap(channels []sma.Channel) (m SMAChannelMap) {
-
-	m = make(SMAChannelMap)
-
-	for i := 0; i < len(channels); i++ {
-		m[channels[i].Meta] = SMAValue{channels[i].Name, channels[i].Value, channels[i].Unit}
-	}
-	return m
-}
-
-func stringToFloat64(s string) (f float64) {
-	f = 0.0
-	if len(s) == 0 {
-		return
-	}
-	f, err := strconv.ParseFloat(s, 64)
-	if err != nil {
-		log.Print(err)
-	}
-	return
-}
-
-func GetWebBoxData(client sma.WebboxClient, deviceKey string, ssA *InverterString, ssB *InverterString) {
-	// Get the current data for the given device
-	processData, err := client.GetProcessData(deviceKey)
-
-	if err != nil {
-		log.Print(err)
-		if verbose {
-			fmt.Print(err)
-		}
-		return
-	} else {
-		channelMap := getChannelsAsMap(processData.Result.Devices[0].Channels)
-		panels.mu.Lock()
-		defer panels.mu.Unlock()
-		ssA.Current = stringToFloat64(channelMap["A.Ms.Amp"].value)
-		ssA.Voltage = stringToFloat64(channelMap["A.Ms.Vol"].value)
-		ssA.Power = stringToFloat64(channelMap["A.Ms.Watt"].value)
-		ssB.Current = stringToFloat64(channelMap["B.Ms.Amp"].value)
-		ssB.Voltage = stringToFloat64(channelMap["B.Ms.Vol"].value)
-		ssB.Power = stringToFloat64(channelMap["B.Ms.Watt"].value)
-	}
-}
-
 func readRegister(inverter modbus.Client, modbusRegister uint16, registerSize uint16, resultPrecision int) (float64, error) {
 	results, err := inverter.ReadInputRegisters(modbusRegister, registerSize)
 	if err != nil {
@@ -150,19 +98,29 @@ func recordData(db *sql.DB) {
 	panels.mu.Lock()
 	defer panels.mu.Unlock()
 
-	result, err := db.Exec(`INSERT INTO logging.solar_production(amps_a, volts_a, watts_a, amps_b, volts_b, watts_b, amps_c, volts_c, watts_c, amps_d, volts_d, watts_d, amps_e, volts_e, watts_e, amps_f, volts_f, watts_f, amps_g, volts_g, watts_g, amps_h, volts_h, watts_h, amps_i, volts_i, watts_i, amps_j, volts_j, watts_j, amps_k, volts_k, watts_k)
+	result, err := db.Exec(`INSERT INTO logging.solar_production(amps_a, volts_a, watts_a
+		, amps_b, volts_b, watts_b
+		, amps_c, volts_c, watts_c
+		, amps_d, volts_d, watts_d
+		, amps_e, volts_e, watts_e
+		, amps_f, volts_f, watts_f
+		, amps_g, volts_g, watts_g
+		, amps_h, volts_h, watts_h
+		, amps_i, volts_i, watts_i
+		, amps_j, volts_j, watts_j
+		, amps_k, volts_k, watts_k)
 	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);`,
-		panels.InverterStrings[0].Current, panels.InverterStrings[0].Voltage, panels.InverterStrings[0].Power,
-		panels.InverterStrings[1].Current, panels.InverterStrings[1].Voltage, panels.InverterStrings[1].Power,
-		panels.InverterStrings[2].Current, panels.InverterStrings[2].Voltage, panels.InverterStrings[2].Power,
+		nil, nil, nil, // a-c: inverter 2, out of service
+		nil, nil, nil,
+		nil, nil, nil,
 		panels.InverterStrings[3].Current, panels.InverterStrings[3].Voltage, panels.InverterStrings[3].Power,
 		panels.InverterStrings[4].Current, panels.InverterStrings[4].Voltage, panels.InverterStrings[4].Power,
 		panels.InverterStrings[5].Current, panels.InverterStrings[5].Voltage, panels.InverterStrings[5].Power,
 		panels.InverterStrings[6].Current, panels.InverterStrings[6].Voltage, panels.InverterStrings[6].Power,
 		panels.InverterStrings[7].Current, panels.InverterStrings[7].Voltage, panels.InverterStrings[7].Power,
 		panels.InverterStrings[8].Current, panels.InverterStrings[8].Voltage, panels.InverterStrings[8].Power,
-		panels.InverterStrings[9].Current, panels.InverterStrings[9].Voltage, panels.InverterStrings[9].Power,
-		panels.InverterStrings[10].Current, panels.InverterStrings[10].Voltage, panels.InverterStrings[10].Power,
+		nil, nil, nil, // j-k: inverter 1, out of service
+		nil, nil, nil,
 	)
 
 	if err != nil {
@@ -269,8 +227,6 @@ func getPanelData(client modbus.Client, panelOffset int) error {
 }
 
 func processLoop() {
-	var webBoxDevice int32
-	var client1 modbus.Client
 	var client2 modbus.Client
 	var client3 modbus.Client
 
@@ -297,55 +253,10 @@ func processLoop() {
 		log.Println("Error pinging the database - ", err.Error()) // proper error handling instead of panic in your app
 	}
 
-	smaClient := sma.NewWebboxClient("http://192.168.10.22:80")
-	var devicesResponse sma.DevicesResponse
-
-	devicesResponse, err = smaClient.GetDevices()
-
-	if err != nil {
-		log.Print(err)
-		return
-	} else {
-		// Find the WRTU Inverter
-		for webBoxDevice = 0; webBoxDevice < devicesResponse.Result.TotalDevicesReturned; webBoxDevice++ {
-			if strings.Contains(devicesResponse.Result.Devices[webBoxDevice].Name, "WRTU") {
-				break
-			}
-		}
-		if webBoxDevice >= devicesResponse.Result.TotalDevicesReturned {
-			log.Print("No string inverter found")
-		}
-	}
-
-	client1Handler := modbus.NewTCPClientHandler("192.168.10.41:502")
-	client1Handler.SlaveId = 3
-	handlerErr := client1Handler.Connect()
-	defer func() {
-		if err := client1Handler.Close(); err != nil {
-			log.Print(err)
-		}
-	}()
-	if handlerErr != nil {
-		log.Print(handlerErr)
-		//		return
-	} else {
-		client1 = modbus.NewClient(client1Handler)
-	}
-
-	loops := 0 // We can only poll the WEB Box once every 15 seconds
+	loops := 0 // log every 15 seconds
 	ticker := time.NewTicker(time.Second)
 
 	for range ticker.C {
-		if client1 == nil {
-			client1 = connectToInverter(INVERTER2IPADDRESS)
-		}
-		if client1 != nil {
-			err = getPanelData(client1, 0)
-			if err != nil {
-				client1 = nil
-			}
-		}
-
 		if client2 == nil {
 			client2 = connectToInverter(INVERTER3IPADDRESS)
 		}
@@ -369,7 +280,6 @@ func processLoop() {
 		loops++
 		if loops == 15 {
 			loops = 0
-			GetWebBoxData(smaClient, devicesResponse.Result.Devices[webBoxDevice].Key, &panels.InverterStrings[9], &panels.InverterStrings[10])
 			recordData(db)
 		} else {
 			if verbose {

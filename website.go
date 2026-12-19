@@ -30,7 +30,7 @@ func getValues(w http.ResponseWriter, _ *http.Request) {
 	if body, err := json.Marshal(&panels); err != nil {
 		ReturnJSONError(w, "Solar Panel Values", err, http.StatusInternalServerError, true)
 	} else {
-		if _, err := fmt.Fprintf(w, string(body)); err != nil {
+		if _, err := w.Write(body); err != nil {
 			log.Println(err)
 		}
 	}
